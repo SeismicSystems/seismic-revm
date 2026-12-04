@@ -24,12 +24,73 @@ use revm::{
     },
     inspector::{Inspector, InspectorEvmTr, InspectorHandler},
     interpreter::{
-        interpreter::EthInterpreter, interpreter_action::FrameInit, CallOutcome, Gas,
-        InitialAndFloorGas, InstructionResult, InterpreterResult,
+        gas::{calculate_initial_tx_gas_for_tx, NON_ZERO_BYTE_DATA_COST_ISTANBUL},
+        interpreter::EthInterpreter,
+        interpreter_action::FrameInit,
+        CallOutcome, Gas, InitialAndFloorGas, InstructionResult, InterpreterResult,
     },
-    primitives::{Address, Bytes, FlaggedStorage, U256},
+    primitives::{hardfork::SpecId, Address, Bytes, FlaggedStorage, U256},
     Database,
 };
+use seismic_crypto::pq::{SignatureScheme, TxSignatureScheme};
+
+/// Intrinsic gas for an ML-DSA-65 transaction's public key and signature, which travel outside
+/// calldata: each byte is priced as a non-zero calldata byte.
+pub const ML_DSA_65_SIGNATURE_GAS: u64 = (TxSignatureScheme::PUBLIC_KEY_LEN
+    + TxSignatureScheme::SIGNATURE_LEN) as u64
+    * NON_ZERO_BYTE_DATA_COST_ISTANBUL;
+
+/// Alias for [`ML_DSA_65_SIGNATURE_GAS`].
+pub const TX_SIGNATURE_GAS: u64 = ML_DSA_65_SIGNATURE_GAS;
+
+/// Seismic counterpart of [`revm::handler::validation::validate_initial_tx_gas`]: adds
+/// `signature_gas` to both the initial gas and the calldata floor before checking them
+/// against the gas limit.
+pub fn validate_initial_tx_gas_with_signature_gas(
+    tx: impl Transaction,
+    spec: SpecId,
+    signature_gas: u64,
+) -> Result<InitialAndFloorGas, InvalidTransaction> {
+    check_initial_tx_gas(
+        calculate_initial_tx_gas_for_tx(&tx, spec),
+        tx.gas_limit(),
+        signature_gas,
+    )
+}
+
+/// Seismic counterpart of [`revm::handler::validation::validate_initial_tx_gas`]: adds
+/// `tx.signature_gas()` to both the initial gas and the calldata floor before checking them
+/// against the gas limit.
+pub fn validate_initial_tx_gas(
+    tx: impl SeismicTxTr,
+    spec: SpecId,
+) -> Result<InitialAndFloorGas, InvalidTransaction> {
+    let signature_gas = tx.signature_gas();
+    validate_initial_tx_gas_with_signature_gas(tx, spec, signature_gas)
+}
+
+fn check_initial_tx_gas(
+    mut gas: InitialAndFloorGas,
+    gas_limit: u64,
+    signature_gas: u64,
+) -> Result<InitialAndFloorGas, InvalidTransaction> {
+    gas.initial_gas = gas.initial_gas.saturating_add(signature_gas);
+    gas.floor_gas = gas.floor_gas.saturating_add(signature_gas);
+
+    if gas.initial_gas > gas_limit {
+        return Err(InvalidTransaction::CallGasCostMoreThanGasLimit {
+            gas_limit,
+            initial_gas: gas.initial_gas,
+        });
+    }
+    if gas.floor_gas > gas_limit {
+        return Err(InvalidTransaction::GasFloorMoreThanGasLimit {
+            gas_floor: gas.floor_gas,
+            gas_limit,
+        });
+    }
+    Ok(gas)
+}
 
 /// Adapt the current journal to shared registry decoding without warming reads.
 struct JournalRegistry<'a, J>(&'a mut J);
@@ -133,6 +194,11 @@ where
     type Evm = EVM;
     type Error = ERROR;
     type HaltReason = HaltReason;
+
+    fn validate_initial_tx_gas(&self, evm: &Self::Evm) -> Result<InitialAndFloorGas, Self::Error> {
+        let ctx = evm.ctx_ref();
+        validate_initial_tx_gas(ctx.tx(), ctx.cfg().spec().into()).map_err(From::from)
+    }
 
     /// Overrides the execution phase to short-circuit when a transaction's calldata
     /// decryption has failed. In this case, bytecode execution is skipped and a Revert
@@ -434,10 +500,11 @@ mod tests {
     };
     use crate::{
         api::default_ctx::SeismicContext, DefaultSeismicContext, SeismicBuilder, SeismicSpecId,
+        SeismicTransaction,
     };
     use revm::primitives::{address, keccak256};
     use revm::{
-        context::{result::EVMError, CfgEnv, Context},
+        context::{result::EVMError, CfgEnv, Context, TxEnv},
         context_interface::context::ContextError,
         database::InMemoryDB,
         database_interface::EmptyDB,
@@ -1669,5 +1736,207 @@ mod tests {
             U256::from(200u64),
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_ml_dsa_65_signature_gas_constant() {
+        assert_eq!(ML_DSA_65_SIGNATURE_GAS, 84_176);
+        assert_eq!(TX_SIGNATURE_GAS, ML_DSA_65_SIGNATURE_GAS);
+    }
+
+    #[test]
+    fn test_validate_initial_tx_gas_ecdsa_zero_signature_gas() {
+        let make_tx = |gas_limit, data: Bytes| {
+            SeismicTransaction::new(TxEnv {
+                gas_limit,
+                data,
+                ..Default::default()
+            })
+        };
+
+        // Plain transfer: 21,000 initial and floor gas.
+        let gas = validate_initial_tx_gas(make_tx(21_000, Bytes::new()), SpecId::PRAGUE).unwrap();
+        assert_eq!((gas.initial_gas, gas.floor_gas), (21_000, 21_000));
+        assert_eq!(
+            validate_initial_tx_gas(make_tx(20_999, Bytes::new()), SpecId::PRAGUE).unwrap_err(),
+            InvalidTransaction::CallGasCostMoreThanGasLimit {
+                gas_limit: 20_999,
+                initial_gas: 21_000,
+            }
+        );
+
+        // 32 non-zero calldata bytes: initial = 21_000 + 32*16 = 21_512, floor = 21_000 + 32*40 = 22_280.
+        let data = Bytes::from(vec![0xff; 32]);
+        let gas = validate_initial_tx_gas(make_tx(22_280, data.clone()), SpecId::PRAGUE).unwrap();
+        assert_eq!((gas.initial_gas, gas.floor_gas), (21_512, 22_280));
+        assert_eq!(
+            validate_initial_tx_gas(make_tx(22_279, data), SpecId::PRAGUE).unwrap_err(),
+            InvalidTransaction::GasFloorMoreThanGasLimit {
+                gas_floor: 22_280,
+                gas_limit: 22_279,
+            }
+        );
+    }
+
+    #[test]
+    fn test_validate_initial_tx_gas_ml_dsa_65_signature_gas() {
+        let make_tx = |gas_limit, data: Bytes| {
+            SeismicTransaction::new(TxEnv {
+                gas_limit,
+                data,
+                ..Default::default()
+            })
+            .with_signature_gas(ML_DSA_65_SIGNATURE_GAS)
+        };
+
+        // Plain transfer: 21,000 + 84,176 = 105,176 initial and floor gas.
+        let expected_plain = 21_000 + ML_DSA_65_SIGNATURE_GAS;
+        assert_eq!(expected_plain, 105_176);
+
+        let gas =
+            validate_initial_tx_gas(make_tx(expected_plain, Bytes::new()), SpecId::PRAGUE).unwrap();
+        assert_eq!(
+            (gas.initial_gas, gas.floor_gas),
+            (expected_plain, expected_plain)
+        );
+        assert_eq!(
+            validate_initial_tx_gas(make_tx(expected_plain - 1, Bytes::new()), SpecId::PRAGUE)
+                .unwrap_err(),
+            InvalidTransaction::CallGasCostMoreThanGasLimit {
+                gas_limit: expected_plain - 1,
+                initial_gas: expected_plain,
+            }
+        );
+
+        // 32 non-zero calldata bytes: initial = 21_512 + 84_176, floor = 22_280 + 84_176.
+        let data = Bytes::from(vec![0xff; 32]);
+        let expected_initial = 21_512 + ML_DSA_65_SIGNATURE_GAS;
+        let expected_floor = 22_280 + ML_DSA_65_SIGNATURE_GAS;
+
+        let gas =
+            validate_initial_tx_gas(make_tx(expected_floor, data.clone()), SpecId::PRAGUE).unwrap();
+        assert_eq!(
+            (gas.initial_gas, gas.floor_gas),
+            (expected_initial, expected_floor)
+        );
+        assert_eq!(
+            validate_initial_tx_gas(make_tx(expected_floor - 1, data.clone()), SpecId::PRAGUE)
+                .unwrap_err(),
+            InvalidTransaction::GasFloorMoreThanGasLimit {
+                gas_floor: expected_floor,
+                gas_limit: expected_floor - 1,
+            }
+        );
+
+        // Helper accepting plain `impl Transaction` produces identical results.
+        let plain_tx = TxEnv {
+            gas_limit: expected_floor,
+            data,
+            ..Default::default()
+        };
+        let via_helper = validate_initial_tx_gas_with_signature_gas(
+            plain_tx,
+            SpecId::PRAGUE,
+            ML_DSA_65_SIGNATURE_GAS,
+        )
+        .unwrap();
+        assert_eq!(
+            (via_helper.initial_gas, via_helper.floor_gas),
+            (gas.initial_gas, gas.floor_gas)
+        );
+    }
+
+    #[test]
+    fn test_handler_executes_per_tx_signature_gas() {
+        let caller = address!("0x0000000000000000000000000000000000001234");
+        let recipient = address!("0x0000000000000000000000000000000000005678");
+
+        let run_transfer = |signature_gas: u64, gas_limit: u64, data: Bytes| {
+            let mut db = InMemoryDB::default();
+            db.insert_account_info(
+                caller,
+                AccountInfo {
+                    balance: U256::from(10_000_000u64),
+                    ..Default::default()
+                },
+            );
+            let mut evm = Context::seismic_with_random_rng_key()
+                .with_db(db)
+                .build_seismic_evm();
+            let tx = SeismicTransaction::new(TxEnv {
+                caller,
+                kind: TxKind::Call(recipient),
+                gas_limit,
+                gas_price: 1,
+                data,
+                ..Default::default()
+            })
+            .with_signature_gas(signature_gas);
+            evm.transact_one(tx)
+        };
+
+        // ECDSA plain transfer: 21,000 gas succeeds, 20,999 rejected.
+        let res = run_transfer(0, 21_000, Bytes::new()).unwrap();
+        assert!(res.is_success());
+        assert_eq!(res.gas_used(), 21_000);
+        assert_eq!(
+            run_transfer(0, 20_999, Bytes::new()).unwrap_err(),
+            EVMError::Transaction(InvalidTransaction::CallGasCostMoreThanGasLimit {
+                gas_limit: 20_999,
+                initial_gas: 21_000,
+            })
+        );
+
+        // ML-DSA-65 plain transfer: 105,176 gas succeeds, 105,175 rejected.
+        let expected_pq = 21_000 + ML_DSA_65_SIGNATURE_GAS;
+        let res = run_transfer(ML_DSA_65_SIGNATURE_GAS, expected_pq, Bytes::new()).unwrap();
+        assert!(res.is_success());
+        assert_eq!(res.gas_used(), expected_pq);
+        assert_eq!(
+            run_transfer(ML_DSA_65_SIGNATURE_GAS, expected_pq - 1, Bytes::new()).unwrap_err(),
+            EVMError::Transaction(InvalidTransaction::CallGasCostMoreThanGasLimit {
+                gas_limit: expected_pq - 1,
+                initial_gas: expected_pq,
+            })
+        );
+
+        // Calldata floor includes signature_gas (32 non-zero bytes -> floor 22_280 + signature_gas).
+        let data = Bytes::from(vec![0xff; 32]);
+        let res_ecdsa = run_transfer(0, 22_280, data.clone()).unwrap();
+        assert!(res_ecdsa.is_success());
+        assert_eq!(res_ecdsa.gas_used(), 22_280);
+
+        let pq_floor = 22_280 + ML_DSA_65_SIGNATURE_GAS;
+        let res_pq = run_transfer(ML_DSA_65_SIGNATURE_GAS, pq_floor, data.clone()).unwrap();
+        assert!(res_pq.is_success());
+        assert_eq!(res_pq.gas_used(), pq_floor);
+        assert_eq!(
+            run_transfer(ML_DSA_65_SIGNATURE_GAS, pq_floor - 1, data).unwrap_err(),
+            EVMError::Transaction(InvalidTransaction::GasFloorMoreThanGasLimit {
+                gas_floor: pq_floor,
+                gas_limit: pq_floor - 1,
+            })
+        );
+    }
+
+    #[test]
+    fn test_check_initial_tx_gas_saturates_without_overflow() {
+        let near_max = InitialAndFloorGas::new(u64::MAX - 10, 0);
+        assert_eq!(
+            check_initial_tx_gas(near_max, u64::MAX - 1, ML_DSA_65_SIGNATURE_GAS).err(),
+            Some(InvalidTransaction::CallGasCostMoreThanGasLimit {
+                gas_limit: u64::MAX - 1,
+                initial_gas: u64::MAX,
+            })
+        );
+
+        let floor_near_max = InitialAndFloorGas::new(0, u64::MAX - 10);
+        assert_eq!(
+            check_initial_tx_gas(floor_near_max, u64::MAX - 1, ML_DSA_65_SIGNATURE_GAS).err(),
+            Some(InvalidTransaction::GasFloorMoreThanGasLimit {
+                gas_floor: u64::MAX,
+                gas_limit: u64::MAX - 1,
+            })
+        );
     }
 }
