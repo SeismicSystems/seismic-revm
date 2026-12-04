@@ -4396,6 +4396,7 @@ dependencies = [
 [[package]]
 name = "seismic-crypto"
 version = "0.1.0"
+source = "git+https://github.com/SeismicSystems/enclave.git?rev=032bedde924a103847174546e4b49707f43ab107#032bedde924a103847174546e4b49707f43ab107"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -5755,43 +5756,3 @@ dependencies = [
  "quote",
  "syn 2.0.106",
 ]
-
-[[patch.unused]]
-name = "alloy-evm"
-version = "0.20.1"
-
-[[patch.unused]]
-name = "alloy-op-evm"
-version = "0.20.1"
-
-[[patch.unused]]
-name = "alloy-seismic-evm"
-version = "0.20.1"
-
-[[patch.unused]]
-name = "seismic-alloy-consensus"
-version = "0.0.1"
-
-[[patch.unused]]
-name = "seismic-alloy-genesis"
-version = "0.0.1"
-
-[[patch.unused]]
-name = "seismic-alloy-network"
-version = "0.0.1"
-
-[[patch.unused]]
-name = "seismic-alloy-provider"
-version = "0.0.1"
-
-[[patch.unused]]
-name = "seismic-alloy-rpc-types"
-version = "0.0.1"
-
-[[patch.unused]]
-name = "seismic-custodian-ipc"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "seismic-prelude"
-version = "0.0.1"
