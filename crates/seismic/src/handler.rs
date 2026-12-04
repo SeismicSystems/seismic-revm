@@ -57,8 +57,8 @@ fn check_initial_tx_gas(
     mut gas: InitialAndFloorGas,
     gas_limit: u64,
 ) -> Result<InitialAndFloorGas, InvalidTransaction> {
-    gas.initial_gas += TX_SIGNATURE_GAS;
-    gas.floor_gas += TX_SIGNATURE_GAS;
+    gas.initial_gas = gas.initial_gas.saturating_add(TX_SIGNATURE_GAS);
+    gas.floor_gas = gas.floor_gas.saturating_add(TX_SIGNATURE_GAS);
 
     if gas.initial_gas > gas_limit {
         return Err(InvalidTransaction::CallGasCostMoreThanGasLimit {
@@ -177,6 +177,24 @@ where
     type Evm = EVM;
     type Error = ERROR;
     type HaltReason = HaltReason;
+
+    fn validate_env(&self, evm: &mut Self::Evm) -> Result<(), Self::Error> {
+        self.mainnet.validate_env(evm)?;
+        let ctx = evm.ctx_ref();
+        let spec: SpecId = ctx.cfg().spec().into();
+        let tx = ctx.tx();
+        // Enforce EIP-3860's initcode bound on the signed wire input when present, matching
+        // txpool admission, `validate_initial_tx_gas`, and failed-decryption execution.
+        if spec.is_enabled_in(SpecId::SHANGHAI)
+            && tx.kind().is_create()
+            && tx
+                .wire_input()
+                .is_some_and(|wire| wire.len() > ctx.cfg().max_initcode_size())
+        {
+            return Err(InvalidTransaction::CreateInitCodeSizeLimit.into());
+        }
+        Ok(())
+    }
 
     fn validate_initial_tx_gas(&self, evm: &Self::Evm) -> Result<InitialAndFloorGas, Self::Error> {
         let ctx = evm.ctx_ref();
@@ -1754,5 +1772,64 @@ mod tests {
             U256::from(200u64),
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_validate_env_enforces_max_initcode_size_on_wire_input() {
+        let max_initcode = revm::primitives::eip3860::MAX_INITCODE_SIZE;
+        let plaintext = Bytes::from(vec![0x00; max_initcode - 16]);
+        let oversized_wire = Bytes::from(vec![0xaa; max_initcode + 1]);
+        let exact_wire = Bytes::from(vec![0xaa; max_initcode]);
+
+        let mut evm_oversized = Context::seismic_with_random_rng_key()
+            .modify_tx_chained(|tx| {
+                tx.base.tx_type = 0x4a;
+                tx.base.kind = TxKind::Create;
+                tx.base.data = plaintext.clone();
+                tx.wire_input = Some(oversized_wire);
+                tx.base.gas_limit = 10_000_000;
+            })
+            .build_seismic_evm();
+
+        let handler =
+            SeismicHandler::<_, EVMError<_, InvalidTransaction>, EthFrame<EthInterpreter>>::new();
+        assert_eq!(
+            handler.validate_env(&mut evm_oversized),
+            Err(EVMError::Transaction(
+                InvalidTransaction::CreateInitCodeSizeLimit
+            ))
+        );
+
+        let mut evm_exact = Context::seismic_with_random_rng_key()
+            .modify_tx_chained(|tx| {
+                tx.base.tx_type = 0x4a;
+                tx.base.kind = TxKind::Create;
+                tx.base.data = plaintext;
+                tx.wire_input = Some(exact_wire);
+                tx.base.gas_limit = 10_000_000;
+            })
+            .build_seismic_evm();
+        assert!(handler.validate_env(&mut evm_exact).is_ok());
+    }
+
+    #[test]
+    fn test_check_initial_tx_gas_saturates_without_overflow() {
+        let near_max = InitialAndFloorGas::new(u64::MAX - 10, 0);
+        assert_eq!(
+            check_initial_tx_gas(near_max, u64::MAX - 1).err(),
+            Some(InvalidTransaction::CallGasCostMoreThanGasLimit {
+                gas_limit: u64::MAX - 1,
+                initial_gas: u64::MAX,
+            })
+        );
+
+        let floor_near_max = InitialAndFloorGas::new(0, u64::MAX - 10);
+        assert_eq!(
+            check_initial_tx_gas(floor_near_max, u64::MAX - 1).err(),
+            Some(InvalidTransaction::GasFloorMoreThanGasLimit {
+                gas_floor: u64::MAX,
+                gas_limit: u64::MAX - 1,
+            })
+        );
     }
 }

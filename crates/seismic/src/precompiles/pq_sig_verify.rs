@@ -46,6 +46,7 @@ Precompile Logic
 /// # Errors
 ///
 /// - Returns `OutOfGas` if `gas_limit` is below [`PQ_SIG_VERIFY_GAS`].
+///
 /// Malformed inputs return a zero word for the same flat cost.
 pub fn pq_sig_verify(input: &[u8], gas_limit: u64) -> PrecompileResult {
     if PQ_SIG_VERIFY_GAS > gas_limit {
