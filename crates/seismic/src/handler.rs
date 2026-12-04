@@ -24,7 +24,10 @@ use revm::{
     },
     inspector::{Inspector, InspectorEvmTr, InspectorHandler},
     interpreter::{
-        gas::{calculate_initial_tx_gas_for_tx, NON_ZERO_BYTE_DATA_COST_ISTANBUL},
+        gas::{
+            calculate_initial_tx_gas, calculate_initial_tx_gas_for_tx,
+            NON_ZERO_BYTE_DATA_COST_ISTANBUL,
+        },
         interpreter::EthInterpreter,
         interpreter_action::FrameInit,
         CallOutcome, Gas, InitialAndFloorGas, InstructionResult, InterpreterResult,
@@ -58,15 +61,28 @@ pub fn validate_initial_tx_gas_with_signature_gas(
     )
 }
 
-/// Seismic counterpart of [`revm::handler::validation::validate_initial_tx_gas`]: adds
-/// `tx.signature_gas()` to both the initial gas and the calldata floor before checking them
-/// against the gas limit.
+/// Seismic counterpart of [`revm::handler::validation::validate_initial_tx_gas`]: meters
+/// `tx.wire_input()` when present (falling back to `tx.input()`), and adds `tx.signature_gas()`
+/// to both the initial gas and the calldata floor before checking them against the gas limit.
 pub fn validate_initial_tx_gas(
     tx: impl SeismicTxTr,
     spec: SpecId,
 ) -> Result<InitialAndFloorGas, InvalidTransaction> {
-    let signature_gas = tx.signature_gas();
-    validate_initial_tx_gas_with_signature_gas(tx, spec, signature_gas)
+    let gas = if let Some(wire) = tx.wire_input() {
+        // Seismic ignores access lists to prevent metadata leakage; preserve authorization_list_len
+        // for ECDSA-signed Seismic (0x4A) transactions.
+        calculate_initial_tx_gas(
+            spec,
+            wire,
+            tx.kind().is_create(),
+            0,
+            0,
+            tx.authorization_list_len() as u64,
+        )
+    } else {
+        calculate_initial_tx_gas_for_tx(&tx, spec)
+    };
+    check_initial_tx_gas(gas, tx.gas_limit(), tx.signature_gas())
 }
 
 fn check_initial_tx_gas(
@@ -194,6 +210,24 @@ where
     type Evm = EVM;
     type Error = ERROR;
     type HaltReason = HaltReason;
+
+    fn validate_env(&self, evm: &mut Self::Evm) -> Result<(), Self::Error> {
+        self.mainnet.validate_env(evm)?;
+        let ctx = evm.ctx_ref();
+        let spec: SpecId = ctx.cfg().spec().into();
+        let tx = ctx.tx();
+        // Enforce EIP-3860's initcode bound on the signed wire input when present, matching
+        // txpool admission, `validate_initial_tx_gas`, and failed-decryption execution.
+        if spec.is_enabled_in(SpecId::SHANGHAI)
+            && tx.kind().is_create()
+            && tx
+                .wire_input()
+                .is_some_and(|wire| wire.len() > ctx.cfg().max_initcode_size())
+        {
+            return Err(InvalidTransaction::CreateInitCodeSizeLimit.into());
+        }
+        Ok(())
+    }
 
     fn validate_initial_tx_gas(&self, evm: &Self::Evm) -> Result<InitialAndFloorGas, Self::Error> {
         let ctx = evm.ctx_ref();
@@ -1937,6 +1971,134 @@ mod tests {
                 gas_floor: u64::MAX,
                 gas_limit: u64::MAX - 1,
             })
+        );
+    }
+
+    #[rstest]
+    #[case::ecdsa(0)]
+    #[case::ml_dsa_65(ML_DSA_65_SIGNATURE_GAS)]
+    fn test_validate_env_enforces_max_initcode_size_on_wire_input(#[case] signature_gas: u64) {
+        let max_initcode = revm::primitives::eip3860::MAX_INITCODE_SIZE;
+        let plaintext = Bytes::from(vec![0x00; max_initcode - 16]);
+        let oversized_wire = Bytes::from(vec![0xaa; max_initcode + 1]);
+        let exact_wire = Bytes::from(vec![0xaa; max_initcode]);
+
+        let mut evm_oversized = Context::seismic_with_random_rng_key()
+            .modify_tx_chained(|tx| {
+                tx.base.tx_type = 0x4a;
+                tx.base.kind = TxKind::Create;
+                tx.base.data = plaintext.clone();
+                tx.wire_input = Some(oversized_wire);
+                tx.signature_gas = signature_gas;
+                tx.base.gas_limit = 10_000_000;
+            })
+            .build_seismic_evm();
+
+        let handler =
+            SeismicHandler::<_, EVMError<_, InvalidTransaction>, EthFrame<EthInterpreter>>::new();
+        assert_eq!(
+            handler.validate_env(&mut evm_oversized),
+            Err(EVMError::Transaction(
+                InvalidTransaction::CreateInitCodeSizeLimit
+            ))
+        );
+
+        let mut evm_exact = Context::seismic_with_random_rng_key()
+            .modify_tx_chained(|tx| {
+                tx.base.tx_type = 0x4a;
+                tx.base.kind = TxKind::Create;
+                tx.base.data = plaintext;
+                tx.wire_input = Some(exact_wire);
+                tx.signature_gas = signature_gas;
+                tx.base.gas_limit = 10_000_000;
+            })
+            .build_seismic_evm();
+        assert!(handler.validate_env(&mut evm_exact).is_ok());
+    }
+
+    #[rstest]
+    #[case::ecdsa(0)]
+    #[case::ml_dsa_65(ML_DSA_65_SIGNATURE_GAS)]
+    fn test_wire_input_metering_uses_per_tx_signature_gas(#[case] signature_gas: u64) {
+        let caller = address!("0x0000000000000000000000000000000000001234");
+        let recipient = address!("0x0000000000000000000000000000000000005678");
+
+        // Plaintext is 32 zero bytes, but signed ciphertext on the wire is 48 non-zero bytes
+        // (simulating AES-GCM 16-byte auth tag overhead + random ciphertext bytes).
+        let plaintext = Bytes::from(vec![0x00; 32]);
+        let wire_input = Bytes::from(vec![0xab; 48]);
+
+        // CALL: 48 non-zero bytes => initial = 21_000 + 48*16 = 21_768, floor = 21_000 + 48*40 = 22_920.
+        let expected_call_initial = 21_768 + signature_gas;
+        let expected_call_floor = 22_920 + signature_gas;
+
+        let tx_call = SeismicTransaction::new(TxEnv {
+            tx_type: 0x4a,
+            caller,
+            kind: TxKind::Call(recipient),
+            data: plaintext.clone(),
+            gas_limit: expected_call_floor,
+            gas_price: 1,
+            ..Default::default()
+        })
+        .with_wire_input(Some(wire_input.clone()))
+        .with_signature_gas(signature_gas);
+
+        let gas = validate_initial_tx_gas(&tx_call, SpecId::PRAGUE).unwrap();
+        assert_eq!(
+            (gas.initial_gas, gas.floor_gas),
+            (expected_call_initial, expected_call_floor)
+        );
+
+        // Execute through SeismicHandler and confirm receipt gas_used matches wire_input floor + signature_gas.
+        let mut db = InMemoryDB::default();
+        db.insert_account_info(
+            caller,
+            AccountInfo {
+                balance: U256::from(10_000_000u64),
+                ..Default::default()
+            },
+        );
+        let mut evm = Context::seismic_with_random_rng_key()
+            .with_db(db.clone())
+            .build_seismic_evm();
+        let res = evm.transact_one(tx_call.clone()).unwrap();
+        assert!(res.is_success());
+        assert_eq!(res.gas_used(), expected_call_floor);
+
+        // One gas below floor must be rejected with GasFloorMoreThanGasLimit.
+        let mut underfunded_call = tx_call;
+        underfunded_call.base.gas_limit = expected_call_floor - 1;
+        let mut evm = Context::seismic_with_random_rng_key()
+            .with_db(db)
+            .build_seismic_evm();
+        assert_eq!(
+            evm.transact_one(underfunded_call).unwrap_err(),
+            EVMError::Transaction(InvalidTransaction::GasFloorMoreThanGasLimit {
+                gas_floor: expected_call_floor,
+                gas_limit: expected_call_floor - 1,
+            })
+        );
+
+        // CREATE: 48 non-zero bytes => 2 initcode words (4 gas), initial = 53_000 + 48*16 + 4 = 53_772,
+        // floor = 21_000 + 48*40 = 22_920.
+        let expected_create_initial = 53_772 + signature_gas;
+        let expected_create_floor = 22_920 + signature_gas;
+        let tx_create = SeismicTransaction::new(TxEnv {
+            tx_type: 0x4a,
+            caller,
+            kind: TxKind::Create,
+            data: plaintext,
+            gas_limit: expected_create_initial,
+            ..Default::default()
+        })
+        .with_wire_input(Some(wire_input))
+        .with_signature_gas(signature_gas);
+
+        let gas = validate_initial_tx_gas(&tx_create, SpecId::PRAGUE).unwrap();
+        assert_eq!(
+            (gas.initial_gas, gas.floor_gas),
+            (expected_create_initial, expected_create_floor)
         );
     }
 }
