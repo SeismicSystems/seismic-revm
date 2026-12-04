@@ -12,6 +12,9 @@ pub trait SeismicTxTr: Transaction {
     /// tx hash of the transaction
     fn tx_hash(&self) -> B256;
 
+    /// Original calldata when execution uses decrypted bytes.
+    fn wire_input(&self) -> Option<&Bytes>;
+
     /// Whether this transaction failed calldata decryption.
     fn decryption_failed(&self) -> bool;
 
@@ -32,6 +35,9 @@ pub struct SeismicTransaction<T: Transaction> {
     pub tx_hash: B256,
     /// Whether this transaction failed decryption. Used for handling execution and metering.
     pub decryption_failed: bool,
+    /// The immutable signed input used to meter a decrypted transaction.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub wire_input: Option<Bytes>,
     /// Whether this tx executes as an authenticated signed read (RPC read) vs a mined write. Set by
     /// the node at tx-env construction; both a signed read and a mined Seismic write are tx_type 74.
     pub signed_read: bool,
@@ -45,6 +51,7 @@ impl<T: Transaction> SeismicTransaction<T> {
             base,
             tx_hash: B256::ZERO,
             decryption_failed: false,
+            wire_input: None,
             signed_read: false,
             gas_payment: GasPayment::Auto,
         }
@@ -96,6 +103,7 @@ impl Default for SeismicTransaction<TxEnv> {
             base: TxEnv::default(),
             tx_hash: B256::ZERO,
             decryption_failed: false,
+            wire_input: None,
             signed_read: false,
             gas_payment: GasPayment::Auto,
         }
@@ -182,6 +190,10 @@ impl<T: Transaction> Transaction for SeismicTransaction<T> {
 }
 
 impl<T: Transaction> SeismicTxTr for SeismicTransaction<T> {
+    fn wire_input(&self) -> Option<&Bytes> {
+        self.wire_input.as_ref()
+    }
+
     fn tx_hash(&self) -> B256 {
         self.tx_hash
     }

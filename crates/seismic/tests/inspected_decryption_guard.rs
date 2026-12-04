@@ -12,7 +12,9 @@ use revm::{
 };
 use rstest::rstest;
 use seismic_revm::RngIkm;
-use seismic_revm::{DefaultSeismicContext, SeismicBuilder, SeismicSpecId};
+use seismic_revm::{
+    handler::TX_SIGNATURE_GAS, DefaultSeismicContext, SeismicBuilder, SeismicSpecId,
+};
 
 const CALLER: Address = Address::repeat_byte(0x11);
 const CONTRACT: Address = Address::repeat_byte(0x22);
@@ -164,7 +166,7 @@ fn decryption_guard_is_consistent_with_and_without_inspection(
         // Mercury enables Prague. CALL's 32 nonzero bytes require the 22,280
         // calldata floor. CREATE's 20-byte init code contains 14 nonzero and
         // six zero bytes: 53,000 + 14*16 + 6*4 + 2 (one init-code word).
-        let expected_gas = if create { 53_250 } else { 22_280 };
+        let expected_gas = TX_SIGNATURE_GAS + if create { 53_250 } else { 22_280 };
         assert_eq!(result.gas_used(), expected_gas);
     } else {
         assert!(result.is_success(), "normal execution failed: {result:?}");

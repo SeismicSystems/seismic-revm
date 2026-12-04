@@ -31,7 +31,7 @@ const TOKEN: Address = Address::repeat_byte(0x77);
 const CALLER: Address = Address::repeat_byte(0x11);
 const BENEFICIARY: Address = Address::repeat_byte(0x22);
 const INITIAL_NONCE: u64 = 7;
-const INITIAL_BALANCE: u64 = 1_000_000;
+const INITIAL_BALANCE: u64 = 10_000_000;
 
 fn token_balance_slot(address: Address) -> U256 {
     // The existing gas token's balances mapping is at storage slot 3.
@@ -109,7 +109,7 @@ fn transaction(
     tx.base.tx_type = 74;
     tx.base.caller = CALLER;
     tx.base.nonce = INITIAL_NONCE;
-    tx.base.gas_limit = 100_000;
+    tx.base.gas_limit = 200_000;
     // At 10^12 wei per gas, token accounting is exact in whole token units.
     tx.base.gas_price = if token_funded { 1_000_000_000_000 } else { 3 };
     tx.base.gas_priority_fee = None;
