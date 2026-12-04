@@ -190,6 +190,7 @@ mod tests {
     use core::str::FromStr;
 
     use super::*;
+    use crate::handler::TX_SIGNATURE_GAS;
     use crate::precompiles::rng;
     use crate::precompiles::rng::precompile::calculate_gas_cost;
     use crate::transaction::abstraction::SeismicTransaction;
@@ -318,8 +319,8 @@ mod tests {
         let (bytecode, selector) = get_cstore_violation_bytecode();
         let (ctx, contract) = deploy_contract_with_bytecode(bytecode)?;
 
-        let balance = 1_000_000;
-        let gas_limit = 100_000;
+        let balance = 10_000_000;
+        let gas_limit = 200_000;
         let gas_price = 10;
 
         let call_ctx = prepare_call(ctx, contract, selector, gas_limit, gas_price);
@@ -340,8 +341,8 @@ mod tests {
         let (bytecode, selector) = get_sstore_violation_bytecode();
         let (ctx, contract) = deploy_contract_with_bytecode(bytecode)?;
 
-        let balance = 1_000_000;
-        let gas_limit = 100_000;
+        let balance = 10_000_000;
+        let gas_limit = 200_000;
         let gas_price = 10;
 
         let call_ctx = prepare_call(ctx, contract, selector, gas_limit, gas_price);
@@ -376,8 +377,9 @@ mod tests {
         let InitialAndFloorGas { initial_gas, .. } =
             calculate_initial_tx_gas(spec.into(), &input[..], false, 0, 0, 0);
 
-        let total_gas =
-            initial_gas + calculate_gas_cost(personalization.len(), bytes_requested as usize);
+        let total_gas = initial_gas
+            + TX_SIGNATURE_GAS
+            + calculate_gas_cost(personalization.len(), bytes_requested as usize);
 
         Context::seismic_with_rng_key(rng_ikm)
             .modify_tx_chained(|tx| {

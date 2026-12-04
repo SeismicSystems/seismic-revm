@@ -73,7 +73,7 @@ fn timestamp_opcodes_preserve_seconds_and_exact_millis(
         let tx = TxEnv {
             caller: CALLER,
             kind: TxKind::Call(CONTRACT),
-            gas_limit: 100_000,
+            gas_limit: 200_000,
             ..Default::default()
         }
         .into();
@@ -132,7 +132,7 @@ fn same_second_blocks_keep_distinct_beacon_root_entries(#[values(false, true)] i
         let tx = TxEnv {
             caller: CALLER,
             kind: TxKind::Call(BEACON_ROOTS_ADDRESS),
-            gas_limit: 100_000,
+            gas_limit: 200_000,
             data: Bytes::copy_from_slice(&U256::from(millis).to_be_bytes::<32>()),
             ..Default::default()
         }
@@ -152,7 +152,7 @@ fn same_second_blocks_keep_distinct_beacon_root_entries(#[values(false, true)] i
     let tx = TxEnv {
         caller: CALLER,
         kind: TxKind::Call(BEACON_ROOTS_ADDRESS),
-        gas_limit: 100_000,
+        gas_limit: 200_000,
         data: Bytes::copy_from_slice(&U256::from(seconds).to_be_bytes::<32>()),
         ..Default::default()
     }

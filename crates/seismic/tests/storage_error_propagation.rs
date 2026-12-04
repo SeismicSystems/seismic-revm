@@ -82,7 +82,7 @@ fn assert_storage_error_propagates(opcode: u8) {
         .modify_tx_chained(|tx| {
             tx.base.caller = CALLER;
             tx.base.kind = TxKind::Call(CONTRACT);
-            tx.base.gas_limit = 100_000;
+            tx.base.gas_limit = 200_000;
             tx.base.gas_price = 0;
         })
         .with_db(FailingStorageDb { code });
