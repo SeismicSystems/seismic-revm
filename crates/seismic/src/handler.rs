@@ -24,7 +24,10 @@ use revm::{
     },
     inspector::{Inspector, InspectorEvmTr, InspectorHandler},
     interpreter::{
-        gas::{calculate_initial_tx_gas_for_tx, NON_ZERO_BYTE_DATA_COST_ISTANBUL},
+        gas::{
+            calculate_initial_tx_gas, calculate_initial_tx_gas_for_tx,
+            NON_ZERO_BYTE_DATA_COST_ISTANBUL,
+        },
         interpreter::EthInterpreter,
         interpreter_action::FrameInit,
         CallOutcome, Gas, InitialAndFloorGas, InstructionResult, InterpreterResult,
@@ -47,20 +50,26 @@ pub fn validate_initial_tx_gas(
     tx: impl Transaction,
     spec: SpecId,
 ) -> Result<InitialAndFloorGas, InvalidTransaction> {
-    let mut gas = calculate_initial_tx_gas_for_tx(&tx, spec);
+    check_initial_tx_gas(calculate_initial_tx_gas_for_tx(&tx, spec), tx.gas_limit())
+}
+
+fn check_initial_tx_gas(
+    mut gas: InitialAndFloorGas,
+    gas_limit: u64,
+) -> Result<InitialAndFloorGas, InvalidTransaction> {
     gas.initial_gas += TX_SIGNATURE_GAS;
     gas.floor_gas += TX_SIGNATURE_GAS;
 
-    if gas.initial_gas > tx.gas_limit() {
+    if gas.initial_gas > gas_limit {
         return Err(InvalidTransaction::CallGasCostMoreThanGasLimit {
-            gas_limit: tx.gas_limit(),
+            gas_limit,
             initial_gas: gas.initial_gas,
         });
     }
-    if gas.floor_gas > tx.gas_limit() {
+    if gas.floor_gas > gas_limit {
         return Err(InvalidTransaction::GasFloorMoreThanGasLimit {
             gas_floor: gas.floor_gas,
-            gas_limit: tx.gas_limit(),
+            gas_limit,
         });
     }
     Ok(gas)
@@ -171,7 +180,15 @@ where
 
     fn validate_initial_tx_gas(&self, evm: &Self::Evm) -> Result<InitialAndFloorGas, Self::Error> {
         let ctx = evm.ctx_ref();
-        validate_initial_tx_gas(ctx.tx(), ctx.cfg().spec().into()).map_err(From::from)
+        let tx = ctx.tx();
+        let spec = ctx.cfg().spec().into();
+        if let Some(wire) = tx.wire_input() {
+            // Decrypted Seismic envelopes carry neither access lists nor authorizations.
+            let gas = calculate_initial_tx_gas(spec, wire, tx.kind().is_create(), 0, 0, 0);
+            check_initial_tx_gas(gas, tx.gas_limit()).map_err(From::from)
+        } else {
+            validate_initial_tx_gas(tx, spec).map_err(From::from)
+        }
     }
 
     /// Overrides the execution phase to short-circuit when a transaction's calldata

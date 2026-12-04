@@ -46,15 +46,14 @@ Precompile Logic
 /// # Errors
 ///
 /// - Returns `OutOfGas` if `gas_limit` is below [`PQ_SIG_VERIFY_GAS`].
-/// - Returns `Invalid input length` if the input is not exactly
-///   [`PQ_SIG_VERIFY_INPUT_LEN`] bytes.
+/// Malformed inputs return a zero word for the same flat cost.
 pub fn pq_sig_verify(input: &[u8], gas_limit: u64) -> PrecompileResult {
     if PQ_SIG_VERIFY_GAS > gas_limit {
         return Err(PrecompileError::OutOfGas);
     }
 
     if input.len() != PQ_SIG_VERIFY_INPUT_LEN {
-        return Err(PrecompileError::Other("Invalid input length".to_string()));
+        return Ok(PrecompileOutput::new(PQ_SIG_VERIFY_GAS, B256::ZERO.into()));
     }
     let (public_key, rest) = input.split_at(TxSignatureScheme::PUBLIC_KEY_LEN);
     let (signature, digest) = rest.split_at(TxSignatureScheme::SIGNATURE_LEN);
@@ -149,10 +148,7 @@ mod tests {
             valid.slice(1..),
             too_long,
         ] {
-            assert_eq!(
-                pq_sig_verify(&input, PQ_SIG_VERIFY_GAS).err(),
-                Some(PrecompileError::Other("Invalid input length".to_string()))
-            );
+            assert_eq!(verify(&input), INVALID);
         }
     }
 
