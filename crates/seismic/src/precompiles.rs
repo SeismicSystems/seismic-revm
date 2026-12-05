@@ -13,8 +13,8 @@
 //! - [`hkdf_derive_sym_key`]: Implements key derivation using the HKDF
 //!   (HMAC-based Key Derivation Function) algorithm to derive AES-compatible
 //!   symmetric keys from raw input bytes.
-//! - [`pq_sig_verify`]: Verifies a signature made with the post-quantum
-//!   scheme that signs transactions.
+//! - [`pq_sig_verify`]: Verifies an ML-DSA-65 (FIPS 204) post-quantum
+//!   signature.
 //! - [`rng`]: Generates cryptographically secure random bytes. The randomness
 //!   is based on a secret Verifiable Random Function (VRF) key and the
 //!   block's transcript.
