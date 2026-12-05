@@ -6,6 +6,7 @@ use crate::{
         balance_storage_key, select_payment, GasPayment, GasToken, RegistryError, RegistryStorage,
         SelectedPayment,
     },
+    precompiles::tx_context::SEISMIC_TX_TYPE,
     transaction::abstraction::SeismicTxTr,
 };
 use revm::{
@@ -16,7 +17,7 @@ use revm::{
     context_interface::{
         context::ContextError,
         result::{FromStringError, HaltReason},
-        transaction::Transaction,
+        transaction::{Transaction, TransactionType},
     },
     handler::{
         handler::EvmTrError, post_execution, pre_execution::validate_account_nonce_and_code,
@@ -94,6 +95,24 @@ fn check_initial_tx_gas(
         });
     }
     Ok(gas)
+}
+
+/// Rejects a post-quantum-signed transaction (`signature_gas != 0`) whose shape cannot carry a
+/// post-quantum signature: only EIP-2930 (`0x01`), EIP-1559 (`0x02`) and Seismic (`0x4A`)
+/// transactions with an empty authorization list are admissible. ECDSA-signed transactions
+/// (`signature_gas == 0`) are never restricted here.
+pub fn validate_pq_signature_admissibility(tx: impl SeismicTxTr) -> Result<(), InvalidTransaction> {
+    if tx.signature_gas() == 0 {
+        return Ok(());
+    }
+    let tx_type = tx.tx_type();
+    let pq_capable_type = tx_type == TransactionType::Eip2930
+        || tx_type == TransactionType::Eip1559
+        || tx_type == SEISMIC_TX_TYPE;
+    if !pq_capable_type || tx.authorization_list_len() != 0 {
+        return Err(InvalidTransaction::PqSignatureNotSupported);
+    }
+    Ok(())
 }
 
 /// Adapt the current journal to shared registry decoding without warming reads.
@@ -198,6 +217,12 @@ where
     type Evm = EVM;
     type Error = ERROR;
     type HaltReason = HaltReason;
+
+    fn validate_env(&self, evm: &mut Self::Evm) -> Result<(), Self::Error> {
+        self.mainnet.validate_env(evm)?;
+        validate_pq_signature_admissibility(evm.ctx_ref().tx())?;
+        Ok(())
+    }
 
     fn validate_initial_tx_gas(&self, evm: &Self::Evm) -> Result<InitialAndFloorGas, Self::Error> {
         let ctx = evm.ctx_ref();
@@ -506,15 +531,20 @@ mod tests {
         api::default_ctx::SeismicContext, DefaultSeismicContext, SeismicBuilder, SeismicSpecId,
         SeismicTransaction,
     };
+    use core::convert::Infallible;
     use revm::primitives::{address, keccak256};
     use revm::{
         context::{result::EVMError, CfgEnv, Context, TxEnv},
-        context_interface::context::ContextError,
+        context_interface::{
+            context::ContextError,
+            transaction::{Authorization, RecoveredAuthority, RecoveredAuthorization},
+        },
         database::InMemoryDB,
         database_interface::EmptyDB,
         handler::EthFrame,
+        inspector::{InspectEvm, NoOpInspector},
         interpreter::{CallOutcome, Gas, InstructionResult, InterpreterResult},
-        primitives::{Bytes, TxKind},
+        primitives::{eip4844::VERSIONED_HASH_VERSION_KZG, Bytes, TxKind, B256},
         state::AccountInfo,
         ExecuteEvm,
     };
@@ -1867,7 +1897,9 @@ mod tests {
             let mut evm = Context::seismic_with_random_rng_key()
                 .with_db(db)
                 .build_seismic_evm();
+            // EIP-1559: a post-quantum signature is not admissible on a legacy transaction.
             let tx = SeismicTransaction::new(TxEnv {
+                tx_type: TransactionType::Eip1559 as u8,
                 caller,
                 kind: TxKind::Call(recipient),
                 gas_limit,
@@ -1920,6 +1952,126 @@ mod tests {
                 gas_floor: pq_floor,
                 gas_limit: pq_floor - 1,
             })
+        );
+    }
+
+    /// An otherwise valid transfer of the given type, optionally carrying one authorization
+    /// (whose authority is invalid, so applying it is a no-op).
+    fn admissibility_tx(
+        tx_type: u8,
+        signature_gas: u64,
+        with_auth_list: bool,
+    ) -> SeismicTransaction<TxEnv> {
+        let mut base = TxEnv {
+            tx_type,
+            caller: address!("0x0000000000000000000000000000000000001234"),
+            kind: TxKind::Call(address!("0x0000000000000000000000000000000000005678")),
+            gas_limit: 1_000_000,
+            gas_price: 1,
+            ..Default::default()
+        };
+        if tx_type == TransactionType::Eip4844 {
+            base.blob_hashes = vec![B256::right_padding_from(&[VERSIONED_HASH_VERSION_KZG])];
+            base.max_fee_per_blob_gas = 1;
+        }
+        if with_auth_list {
+            base.set_recovered_authorization(vec![RecoveredAuthorization::new_unchecked(
+                Authorization {
+                    chain_id: U256::ZERO,
+                    address: Address::ZERO,
+                    nonce: 0,
+                },
+                RecoveredAuthority::Invalid,
+            )]);
+        }
+        SeismicTransaction::new(base).with_signature_gas(signature_gas)
+    }
+
+    /// Runs `tx` through `transact`, `replay` and `inspect`, each on a fresh EVM.
+    fn run_on_every_entry_point(
+        tx: SeismicTransaction<TxEnv>,
+    ) -> [Result<bool, EVMError<Infallible, InvalidTransaction>>; 3] {
+        let ctx = || {
+            let mut db = InMemoryDB::default();
+            db.insert_account_info(
+                tx.base.caller,
+                AccountInfo {
+                    balance: U256::from(1_000_000_000_000_000_000u64),
+                    ..Default::default()
+                },
+            );
+            Context::seismic_with_random_rng_key().with_db(db)
+        };
+        [
+            ctx()
+                .build_seismic_evm()
+                .transact_one(tx.clone())
+                .map(|result| result.is_success()),
+            ctx()
+                .modify_tx_chained(|env| *env = tx.clone())
+                .build_seismic_evm()
+                .replay()
+                .map(|result| result.result.is_success()),
+            ctx()
+                .build_seismic_evm_with_inspector(NoOpInspector)
+                .inspect_one_tx(tx.clone())
+                .map(|result| result.is_success()),
+        ]
+    }
+
+    /// A post-quantum signature (`signature_gas != 0`) is admissible only on EIP-2930, EIP-1559
+    /// and Seismic transactions without an authorization list. ECDSA transactions
+    /// (`signature_gas == 0`) of every type, with or without an authorization list, are unaffected.
+    #[rstest]
+    #[case::pq_seismic_with_auth_list(SEISMIC_TX_TYPE, TX_SIGNATURE_GAS, true, false)]
+    #[case::pq_eip2930_with_auth_list(TransactionType::Eip2930 as u8, TX_SIGNATURE_GAS, true, false)]
+    #[case::pq_eip1559_with_auth_list(TransactionType::Eip1559 as u8, TX_SIGNATURE_GAS, true, false)]
+    #[case::pq_legacy(TransactionType::Legacy as u8, TX_SIGNATURE_GAS, false, false)]
+    #[case::pq_eip4844(TransactionType::Eip4844 as u8, TX_SIGNATURE_GAS, false, false)]
+    #[case::pq_eip7702(TransactionType::Eip7702 as u8, TX_SIGNATURE_GAS, true, false)]
+    #[case::pq_eip2930(TransactionType::Eip2930 as u8, TX_SIGNATURE_GAS, false, true)]
+    #[case::pq_eip1559(TransactionType::Eip1559 as u8, TX_SIGNATURE_GAS, false, true)]
+    #[case::pq_seismic(SEISMIC_TX_TYPE, TX_SIGNATURE_GAS, false, true)]
+    #[case::ecdsa_seismic_with_auth_list(SEISMIC_TX_TYPE, 0, true, true)]
+    #[case::ecdsa_legacy(TransactionType::Legacy as u8, 0, false, true)]
+    #[case::ecdsa_eip4844(TransactionType::Eip4844 as u8, 0, false, true)]
+    #[case::ecdsa_eip7702(TransactionType::Eip7702 as u8, 0, true, true)]
+    fn test_pq_signature_admissibility(
+        #[case] tx_type: u8,
+        #[case] signature_gas: u64,
+        #[case] with_auth_list: bool,
+        #[case] admissible: bool,
+    ) {
+        let expected = if admissible {
+            Ok(true)
+        } else {
+            Err(EVMError::Transaction(
+                InvalidTransaction::PqSignatureNotSupported,
+            ))
+        };
+        let results =
+            run_on_every_entry_point(admissibility_tx(tx_type, signature_gas, with_auth_list));
+        assert_eq!(results, [expected.clone(), expected.clone(), expected]);
+    }
+
+    /// Any non-zero signature gas marks the transaction as post-quantum signed, and every type
+    /// other than EIP-2930, EIP-1559 and Seismic is rejected, including unknown custom types.
+    #[test]
+    fn test_validate_pq_signature_admissibility_is_keyed_on_nonzero_signature_gas() {
+        let unknown_custom_type = 0x7E;
+        for tx_type in [TransactionType::Legacy as u8, unknown_custom_type] {
+            assert_eq!(
+                validate_pq_signature_admissibility(admissibility_tx(tx_type, 0, false)),
+                Ok(())
+            );
+            assert_eq!(
+                validate_pq_signature_admissibility(admissibility_tx(tx_type, 1, false)),
+                Err(InvalidTransaction::PqSignatureNotSupported)
+            );
+        }
+        assert_eq!(
+            validate_pq_signature_admissibility(admissibility_tx(SEISMIC_TX_TYPE, 1, false)),
+            Ok(())
         );
     }
 
