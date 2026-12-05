@@ -179,5 +179,5 @@ inherits = "test"
 opt-level = 3
 
 [patch.crates-io]
-seismic-crypto = { git = "https://github.com/SeismicSystems/enclave.git", rev = "cdbf794e7c1a02aa452aec139f25d40b4ad127fa" }
+seismic-crypto = { git = "https://github.com/SeismicSystems/enclave.git", rev = "84b58727d8a6a056947afc708a9164f85001c272" }
 alloy-primitives = { git = "https://github.com/SeismicSystems/seismic-alloy-core.git", rev = "994f7b3fbc4582c2e06a00d03c7f3fe476b1b7c7" }
