@@ -6,6 +6,7 @@ use crate::{
         balance_storage_key, select_payment, GasPayment, GasToken, RegistryError, RegistryStorage,
         SelectedPayment,
     },
+    precompiles::tx_context::SEISMIC_TX_TYPE,
     transaction::abstraction::SeismicTxTr,
 };
 use revm::{
@@ -16,7 +17,7 @@ use revm::{
     context_interface::{
         context::ContextError,
         result::{FromStringError, HaltReason},
-        transaction::Transaction,
+        transaction::{Transaction, TransactionType},
     },
     handler::{
         handler::EvmTrError, post_execution, pre_execution::validate_account_nonce_and_code,
@@ -24,12 +25,95 @@ use revm::{
     },
     inspector::{Inspector, InspectorEvmTr, InspectorHandler},
     interpreter::{
-        interpreter::EthInterpreter, interpreter_action::FrameInit, CallOutcome, Gas,
-        InitialAndFloorGas, InstructionResult, InterpreterResult,
+        gas::{calculate_initial_tx_gas_for_tx, NON_ZERO_BYTE_DATA_COST_ISTANBUL},
+        interpreter::EthInterpreter,
+        interpreter_action::FrameInit,
+        CallOutcome, Gas, InitialAndFloorGas, InstructionResult, InterpreterResult,
     },
-    primitives::{Address, Bytes, FlaggedStorage, U256},
+    primitives::{hardfork::SpecId, Address, Bytes, FlaggedStorage, U256},
     Database,
 };
+use seismic_crypto::pq::{MlDsa65, SignatureScheme};
+
+/// Intrinsic gas for an ML-DSA-65 transaction's public key and signature, which travel outside
+/// calldata: each byte is priced as a non-zero calldata byte.
+///
+/// Derived from the concrete [`MlDsa65`] scheme, not the `TxSignatureScheme` alias, so it keeps
+/// its value if the default transaction signature scheme changes.
+pub const ML_DSA_65_SIGNATURE_GAS: u64 =
+    (MlDsa65::PUBLIC_KEY_LEN + MlDsa65::SIGNATURE_LEN) as u64 * NON_ZERO_BYTE_DATA_COST_ISTANBUL;
+
+const _: () = assert!(ML_DSA_65_SIGNATURE_GAS == 84_176);
+
+/// The signature gas of the default post-quantum scheme, currently [`ML_DSA_65_SIGNATURE_GAS`].
+pub const TX_SIGNATURE_GAS: u64 = ML_DSA_65_SIGNATURE_GAS;
+
+/// Seismic counterpart of [`revm::handler::validation::validate_initial_tx_gas`]: adds
+/// `signature_gas` to both the initial gas and the calldata floor before checking them
+/// against the gas limit.
+pub fn validate_initial_tx_gas_with_signature_gas(
+    tx: impl Transaction,
+    spec: SpecId,
+    signature_gas: u64,
+) -> Result<InitialAndFloorGas, InvalidTransaction> {
+    check_initial_tx_gas(
+        calculate_initial_tx_gas_for_tx(&tx, spec),
+        tx.gas_limit(),
+        signature_gas,
+    )
+}
+
+/// Seismic counterpart of [`revm::handler::validation::validate_initial_tx_gas`]: adds
+/// `tx.signature_gas()` to both the initial gas and the calldata floor before checking them
+/// against the gas limit.
+pub fn validate_initial_tx_gas(
+    tx: impl SeismicTxTr,
+    spec: SpecId,
+) -> Result<InitialAndFloorGas, InvalidTransaction> {
+    let signature_gas = tx.signature_gas();
+    validate_initial_tx_gas_with_signature_gas(tx, spec, signature_gas)
+}
+
+fn check_initial_tx_gas(
+    mut gas: InitialAndFloorGas,
+    gas_limit: u64,
+    signature_gas: u64,
+) -> Result<InitialAndFloorGas, InvalidTransaction> {
+    gas.initial_gas = gas.initial_gas.saturating_add(signature_gas);
+    gas.floor_gas = gas.floor_gas.saturating_add(signature_gas);
+
+    if gas.initial_gas > gas_limit {
+        return Err(InvalidTransaction::CallGasCostMoreThanGasLimit {
+            gas_limit,
+            initial_gas: gas.initial_gas,
+        });
+    }
+    if gas.floor_gas > gas_limit {
+        return Err(InvalidTransaction::GasFloorMoreThanGasLimit {
+            gas_floor: gas.floor_gas,
+            gas_limit,
+        });
+    }
+    Ok(gas)
+}
+
+/// Rejects a post-quantum-signed transaction (`signature_gas != 0`) whose shape cannot carry a
+/// post-quantum signature: only EIP-2930 (`0x01`), EIP-1559 (`0x02`) and Seismic (`0x4A`)
+/// transactions with an empty authorization list are admissible. ECDSA-signed transactions
+/// (`signature_gas == 0`) are never restricted here.
+pub fn validate_pq_signature_admissibility(tx: impl SeismicTxTr) -> Result<(), InvalidTransaction> {
+    if tx.signature_gas() == 0 {
+        return Ok(());
+    }
+    let tx_type = tx.tx_type();
+    let pq_capable_type = tx_type == TransactionType::Eip2930
+        || tx_type == TransactionType::Eip1559
+        || tx_type == SEISMIC_TX_TYPE;
+    if !pq_capable_type || tx.authorization_list_len() != 0 {
+        return Err(InvalidTransaction::PqSignatureNotSupported);
+    }
+    Ok(())
+}
 
 /// Adapt the current journal to shared registry decoding without warming reads.
 struct JournalRegistry<'a, J>(&'a mut J);
@@ -133,6 +217,17 @@ where
     type Evm = EVM;
     type Error = ERROR;
     type HaltReason = HaltReason;
+
+    fn validate_env(&self, evm: &mut Self::Evm) -> Result<(), Self::Error> {
+        self.mainnet.validate_env(evm)?;
+        validate_pq_signature_admissibility(evm.ctx_ref().tx())?;
+        Ok(())
+    }
+
+    fn validate_initial_tx_gas(&self, evm: &Self::Evm) -> Result<InitialAndFloorGas, Self::Error> {
+        let ctx = evm.ctx_ref();
+        validate_initial_tx_gas(ctx.tx(), ctx.cfg().spec().into()).map_err(From::from)
+    }
 
     /// Overrides the execution phase to short-circuit when a transaction's calldata
     /// decryption has failed. In this case, bytecode execution is skipped and a Revert
@@ -1671,3 +1766,6 @@ mod tests {
         assert!(result.is_err());
     }
 }
+
+#[cfg(test)]
+mod pq_tests;
