@@ -1,3 +1,10 @@
+//! ML-DSA-65 (FIPS 204) signature verification at `0x6B`.
+//!
+//! The precompile is bound to the concrete [`MlDsa65`] scheme, not to the
+//! `seismic_crypto::pq::TxSignatureScheme` alias: contracts hard-code this address together with
+//! its input layout, so neither may change when the scheme that signs transactions does. A
+//! different scheme needs a different precompile address.
+
 use revm::{
     precompile::{
         u64_to_address, Precompile, PrecompileError, PrecompileId, PrecompileOutput,
@@ -6,7 +13,7 @@ use revm::{
     primitives::B256,
 };
 
-use seismic_crypto::pq::{SignatureScheme, TxSignatureScheme};
+use seismic_crypto::pq::{MlDsa65, SignatureScheme};
 
 /* --------------------------------------------------------------------------
 Precompile Wiring
@@ -33,15 +40,19 @@ const DIGEST_LEN: usize = 32;
 
 /// Exact input length: `public_key ‖ signature ‖ digest`.
 pub const PQ_SIG_VERIFY_INPUT_LEN: usize =
-    TxSignatureScheme::PUBLIC_KEY_LEN + TxSignatureScheme::SIGNATURE_LEN + DIGEST_LEN;
+    MlDsa65::PUBLIC_KEY_LEN + MlDsa65::SIGNATURE_LEN + DIGEST_LEN;
+
+// `0x6B` is frozen to ML-DSA-65: a 1952-byte public key, a 3309-byte signature and a 32-byte
+// digest. A different scheme needs a different precompile address, not a change here.
+const _: () = assert!(PQ_SIG_VERIFY_INPUT_LEN == 1952 + 3309 + 32);
 
 /* --------------------------------------------------------------------------
 Precompile Logic
 -------------------------------------------------------------------------- */
-/// Verifies a signature made with the scheme that signs transactions.
+/// Verifies an ML-DSA-65 signature.
 ///
-/// Input is `public_key ‖ signature ‖ 32-byte message digest`. Output is a 32-byte word: 1 if
-/// the signature is valid for the digest under the public key, 0 otherwise.
+/// Input is `1952-byte public_key ‖ 3309-byte signature ‖ 32-byte message digest`. Output is a
+/// 32-byte word: 1 if the signature is valid for the digest under the public key, 0 otherwise.
 ///
 /// # Errors
 ///
@@ -56,10 +67,10 @@ pub fn pq_sig_verify(input: &[u8], gas_limit: u64) -> PrecompileResult {
     if input.len() != PQ_SIG_VERIFY_INPUT_LEN {
         return Ok(PrecompileOutput::new(PQ_SIG_VERIFY_GAS, B256::ZERO.into()));
     }
-    let (public_key, rest) = input.split_at(TxSignatureScheme::PUBLIC_KEY_LEN);
-    let (signature, digest) = rest.split_at(TxSignatureScheme::SIGNATURE_LEN);
+    let (public_key, rest) = input.split_at(MlDsa65::PUBLIC_KEY_LEN);
+    let (signature, digest) = rest.split_at(MlDsa65::SIGNATURE_LEN);
 
-    let valid = TxSignatureScheme::verify(public_key, digest, signature);
+    let valid = MlDsa65::verify(public_key, digest, signature);
 
     Ok(PrecompileOutput::new(
         PQ_SIG_VERIFY_GAS,
@@ -87,10 +98,10 @@ mod tests {
     }
 
     fn public_key_and_signature(seed: u8, digest: B256) -> (Vec<u8>, Vec<u8>) {
-        let signing_key = TxSignatureScheme::signing_key_from_seed(&[seed; 32]);
+        let signing_key = MlDsa65::signing_key_from_seed(&[seed; 32]);
         (
-            TxSignatureScheme::public_key(&signing_key),
-            TxSignatureScheme::sign(&signing_key, digest.as_slice()),
+            MlDsa65::public_key(&signing_key),
+            MlDsa65::sign(&signing_key, digest.as_slice()),
         )
     }
 
