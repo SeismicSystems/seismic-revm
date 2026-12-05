@@ -32,15 +32,19 @@ use revm::{
     primitives::{hardfork::SpecId, Address, Bytes, FlaggedStorage, U256},
     Database,
 };
-use seismic_crypto::pq::{SignatureScheme, TxSignatureScheme};
+use seismic_crypto::pq::{MlDsa65, SignatureScheme};
 
 /// Intrinsic gas for an ML-DSA-65 transaction's public key and signature, which travel outside
 /// calldata: each byte is priced as a non-zero calldata byte.
-pub const ML_DSA_65_SIGNATURE_GAS: u64 = (TxSignatureScheme::PUBLIC_KEY_LEN
-    + TxSignatureScheme::SIGNATURE_LEN) as u64
-    * NON_ZERO_BYTE_DATA_COST_ISTANBUL;
+///
+/// Derived from the concrete [`MlDsa65`] scheme, not the `TxSignatureScheme` alias, so it keeps
+/// its value if the default transaction signature scheme changes.
+pub const ML_DSA_65_SIGNATURE_GAS: u64 =
+    (MlDsa65::PUBLIC_KEY_LEN + MlDsa65::SIGNATURE_LEN) as u64 * NON_ZERO_BYTE_DATA_COST_ISTANBUL;
 
-/// Alias for [`ML_DSA_65_SIGNATURE_GAS`].
+const _: () = assert!(ML_DSA_65_SIGNATURE_GAS == 84_176);
+
+/// The signature gas of the default post-quantum scheme, currently [`ML_DSA_65_SIGNATURE_GAS`].
 pub const TX_SIGNATURE_GAS: u64 = ML_DSA_65_SIGNATURE_GAS;
 
 /// Seismic counterpart of [`revm::handler::validation::validate_initial_tx_gas`]: adds
