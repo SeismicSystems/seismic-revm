@@ -391,6 +391,9 @@ pub enum InvalidTransaction {
         /// Balance holder whose slot contradicts the mode.
         account: Address,
     },
+    /// A post-quantum signature is charged (non-zero signature gas) on a transaction type that
+    /// cannot carry one, or together with a non-empty authorization list.
+    PqSignatureNotSupported,
     /// Overflow payment in transaction.
     OverflowPaymentInTransaction,
     /// Nonce overflows in transaction.
@@ -531,6 +534,10 @@ impl fmt::Display for InvalidTransaction {
             Self::GasTokenBalanceModeMismatch { token, account } => {
                 write!(f, "gas token {token} balance mode mismatch for {account}")
             }
+            Self::PqSignatureNotSupported => write!(
+                f,
+                "post-quantum signature is not supported for this transaction type or with an authorization list"
+            ),
             Self::OverflowPaymentInTransaction => {
                 write!(f, "overflow payment in transaction")
             }
