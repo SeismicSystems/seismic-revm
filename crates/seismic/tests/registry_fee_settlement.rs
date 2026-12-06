@@ -27,6 +27,7 @@ use seismic_revm::{
         balance_storage_key, token_metadata_slot, BalanceStorageMode, TokenPrecision,
         GAS_TOKEN_REGISTRY, TOKEN_COUNT_SLOT,
     },
+    handler::TX_SIGNATURE_GAS,
     DefaultSeismicContext, GasPayment, SeismicBuilder, SeismicTransaction,
 };
 
@@ -34,7 +35,7 @@ const CALLER: Address = Address::repeat_byte(0x11);
 const BENEFICIARY: Address = Address::repeat_byte(0x22);
 const TOKEN: Address = Address::repeat_byte(0x77);
 const BODY: Address = Address::repeat_byte(0x99);
-const GAS_LIMIT: u64 = 100_000;
+const GAS_LIMIT: u64 = 200_000;
 const PRICE: u128 = 1_000_000_000_000;
 const ROOT: U256 = U256::from_limbs([3, 0, 0, 0x1234]);
 
@@ -499,7 +500,10 @@ fn failed_decryption_preserves_explicit_selection_when_native_is_affordable(
         result,
         revm::context::result::ExecutionResult::Revert { .. }
     ));
-    assert_eq!(result.gas_used(), if create { 53_000 } else { 21_000 });
+    assert_eq!(
+        result.gas_used(),
+        TX_SIGNATURE_GAS + if create { 53_000 } else { 21_000 }
+    );
     assert!(evm.ctx().chain().token_fee().is_none());
     let fee_wei = U256::from(result.gas_used()) * U256::from(PRICE);
     let state = evm.finalize();

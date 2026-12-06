@@ -173,7 +173,7 @@ fn read_errors_discard_accounting_preserve_prior_touches_and_allow_next_transact
     tx.base.tx_type = 74;
     tx.base.caller = CALLER;
     tx.base.kind = TxKind::Call(Address::repeat_byte(0xaa));
-    tx.base.gas_limit = 100_000;
+    tx.base.gas_limit = 200_000;
     if pre_touched {
         let result = if inspected {
             evm.inspect_one_tx(tx.clone())
