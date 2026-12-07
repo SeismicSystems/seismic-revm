@@ -4396,7 +4396,7 @@ dependencies = [
 [[package]]
 name = "seismic-crypto"
 version = "0.1.0"
-source = "git+https://github.com/SeismicSystems/enclave.git?rev=84b58727d8a6a056947afc708a9164f85001c272#84b58727d8a6a056947afc708a9164f85001c272"
+source = "git+https://github.com/SeismicSystems/enclave.git?rev=0923e20cdd7e85d4d97baca5fda981b756d51756#0923e20cdd7e85d4d97baca5fda981b756d51756"
 dependencies = [
  "aes-gcm",
  "anyhow",
