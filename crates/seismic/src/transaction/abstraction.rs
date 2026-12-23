@@ -22,6 +22,10 @@ pub trait SeismicTxTr: Transaction {
 
     /// Signed payment metadata; standard transactions use Auto.
     fn gas_payment(&self) -> GasPayment;
+
+    /// Intrinsic gas charged for this transaction's signature (`0` for ECDSA,
+    /// [`crate::handler::ML_DSA_65_SIGNATURE_GAS`] for ML-DSA-65).
+    fn signature_gas(&self) -> u64;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +41,10 @@ pub struct SeismicTransaction<T: Transaction> {
     pub signed_read: bool,
     /// Public payment choice carried unchanged from the signed transaction.
     pub gas_payment: GasPayment,
+    /// Intrinsic gas charged for this transaction's signature (`0` for ECDSA,
+    /// [`crate::handler::ML_DSA_65_SIGNATURE_GAS`] for ML-DSA-65).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub signature_gas: u64,
 }
 
 impl<T: Transaction> SeismicTransaction<T> {
@@ -47,11 +55,17 @@ impl<T: Transaction> SeismicTransaction<T> {
             decryption_failed: false,
             signed_read: false,
             gas_payment: GasPayment::Auto,
+            signature_gas: 0,
         }
     }
 
     pub fn with_gas_payment(mut self, gas_payment: GasPayment) -> Self {
         self.gas_payment = gas_payment;
+        self
+    }
+
+    pub fn with_signature_gas(mut self, signature_gas: u64) -> Self {
+        self.signature_gas = signature_gas;
         self
     }
 
@@ -98,6 +112,7 @@ impl Default for SeismicTransaction<TxEnv> {
             decryption_failed: false,
             signed_read: false,
             gas_payment: GasPayment::Auto,
+            signature_gas: 0,
         }
     }
 }
@@ -196,6 +211,10 @@ impl<T: Transaction> SeismicTxTr for SeismicTransaction<T> {
 
     fn gas_payment(&self) -> GasPayment {
         self.gas_payment
+    }
+
+    fn signature_gas(&self) -> u64 {
+        self.signature_gas
     }
 }
 
