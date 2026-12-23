@@ -234,7 +234,7 @@ mod tests {
                 .0
                 .difference(Precompiles::prague())
                 .len(),
-            6
+            7
         )
     }
 

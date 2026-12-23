@@ -77,3 +77,6 @@ pub fn pq_sig_verify(input: &[u8], gas_limit: u64) -> PrecompileResult {
         B256::with_last_byte(valid as u8).into(),
     ))
 }
+
+#[cfg(test)]
+mod tests;
