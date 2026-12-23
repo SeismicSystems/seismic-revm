@@ -25,7 +25,10 @@ use revm::{
     },
     inspector::{Inspector, InspectorEvmTr, InspectorHandler},
     interpreter::{
-        gas::{calculate_initial_tx_gas_for_tx, NON_ZERO_BYTE_DATA_COST_ISTANBUL},
+        gas::{
+            calculate_initial_tx_gas, calculate_initial_tx_gas_for_tx,
+            NON_ZERO_BYTE_DATA_COST_ISTANBUL,
+        },
         interpreter::EthInterpreter,
         interpreter_action::FrameInit,
         CallOutcome, Gas, InitialAndFloorGas, InstructionResult, InterpreterResult,
@@ -63,15 +66,28 @@ pub fn validate_initial_tx_gas_with_signature_gas(
     )
 }
 
-/// Seismic counterpart of [`revm::handler::validation::validate_initial_tx_gas`]: adds
-/// `tx.signature_gas()` to both the initial gas and the calldata floor before checking them
-/// against the gas limit.
+/// Seismic counterpart of [`revm::handler::validation::validate_initial_tx_gas`]: meters
+/// `tx.wire_input()` when present (falling back to `tx.input()`), and adds `tx.signature_gas()`
+/// to both the initial gas and the calldata floor before checking them against the gas limit.
 pub fn validate_initial_tx_gas(
     tx: impl SeismicTxTr,
     spec: SpecId,
 ) -> Result<InitialAndFloorGas, InvalidTransaction> {
-    let signature_gas = tx.signature_gas();
-    validate_initial_tx_gas_with_signature_gas(tx, spec, signature_gas)
+    let gas = if let Some(wire) = tx.wire_input() {
+        // Seismic ignores access lists to prevent metadata leakage; preserve authorization_list_len
+        // for ECDSA-signed Seismic (0x4A) transactions.
+        calculate_initial_tx_gas(
+            spec,
+            wire,
+            tx.kind().is_create(),
+            0,
+            0,
+            tx.authorization_list_len() as u64,
+        )
+    } else {
+        calculate_initial_tx_gas_for_tx(&tx, spec)
+    };
+    check_initial_tx_gas(gas, tx.gas_limit(), tx.signature_gas())
 }
 
 fn check_initial_tx_gas(
@@ -220,7 +236,20 @@ where
 
     fn validate_env(&self, evm: &mut Self::Evm) -> Result<(), Self::Error> {
         self.mainnet.validate_env(evm)?;
-        validate_pq_signature_admissibility(evm.ctx_ref().tx())?;
+        let ctx = evm.ctx_ref();
+        let spec: SpecId = ctx.cfg().spec().into();
+        let tx = ctx.tx();
+        validate_pq_signature_admissibility(tx)?;
+        // Enforce EIP-3860's initcode bound on the signed wire input when present, matching
+        // txpool admission, `validate_initial_tx_gas`, and failed-decryption execution.
+        if spec.is_enabled_in(SpecId::SHANGHAI)
+            && tx.kind().is_create()
+            && tx
+                .wire_input()
+                .is_some_and(|wire| wire.len() > ctx.cfg().max_initcode_size())
+        {
+            return Err(InvalidTransaction::CreateInitCodeSizeLimit.into());
+        }
         Ok(())
     }
 
