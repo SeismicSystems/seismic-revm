@@ -162,3 +162,14 @@ fn caller_accounting_restores_only_the_current_transaction_in_a_retained_journal
         );
     }
 }
+
+#[test]
+fn newly_loaded_existing_account_is_warm_until_next_transaction() {
+    let mut journal = journal();
+    let address = Address::repeat_byte(1);
+    journal.commit_tx();
+    assert!(journal.load_account(address).unwrap().is_cold);
+    assert!(!journal.load_account(address).unwrap().is_cold);
+    journal.commit_tx();
+    assert!(journal.load_account(address).unwrap().is_cold);
+}
