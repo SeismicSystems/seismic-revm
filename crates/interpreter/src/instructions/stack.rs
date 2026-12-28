@@ -63,6 +63,20 @@ pub fn swap<const N: usize, WIRE: InterpreterTypes, H: ?Sized>(
     //gas!(context.interpreter, gas::VERYLOW);
     assert!(N != 0);
     if !context.interpreter.stack.exchange(0, N) {
-        context.interpreter.halt(InstructionResult::StackOverflow);
+        context.interpreter.halt(InstructionResult::StackUnderflow);
     }
+}
+
+#[test]
+fn swap_with_one_operand_reports_underflow() {
+    let mut interpreter = crate::Interpreter::default();
+    assert!(interpreter.stack.push(U256::ZERO));
+    swap::<1, _, _>(InstructionContext {
+        host: &mut (),
+        interpreter: &mut interpreter,
+    });
+    assert_eq!(
+        interpreter.take_next_action().instruction_result(),
+        Some(InstructionResult::StackUnderflow)
+    );
 }
