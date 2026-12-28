@@ -184,6 +184,24 @@ mod tests {
     }
 
     #[test]
+    fn left_padding_be() {
+        let data = [1, 2, 3, 4];
+        let padded = left_pad_vec_be(&data, 8);
+        assert!(matches!(padded, Cow::Owned(_)));
+        assert_eq!(padded[..], [0, 0, 0, 0, 1, 2, 3, 4]);
+
+        let data = [0, 0, 1, 2, 3, 4];
+        let padded = left_pad_vec_be(&data, 4);
+        assert!(matches!(padded, Cow::Borrowed(_)));
+        assert_eq!(padded[..], [1, 2, 3, 4]);
+
+        let data = [1, 2, 3, 4];
+        let padded = left_pad_vec_be(&data, 4);
+        assert!(matches!(padded, Cow::Borrowed(_)));
+        assert_eq!(padded[..], [1, 2, 3, 4]);
+    }
+
+    #[test]
     fn bool2bytes() {
         let f = bool_to_bytes32(false);
         assert_eq!(f[..], [0; 32]);

@@ -313,6 +313,14 @@ mod test {
             AccountStatus::DestroyedChanged.on_touched_empty_post_eip161(),
             AccountStatus::DestroyedAgain
         );
+        assert_eq!(
+            AccountStatus::Loaded.on_touched_empty_post_eip161(),
+            AccountStatus::Destroyed
+        );
+        assert_eq!(
+            AccountStatus::Changed.on_touched_empty_post_eip161(),
+            AccountStatus::Destroyed
+        );
     }
 
     #[test]
