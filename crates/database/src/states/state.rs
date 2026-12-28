@@ -391,6 +391,22 @@ mod tests {
     use primitives::{keccak256, StorageKey, U256};
 
     #[test]
+    fn created_contract_code_is_available_before_transition_merge() {
+        let bytecode = Bytecode::new_raw(primitives::Bytes::from_static(&[0x00]));
+        let code_hash = bytecode.hash_slow();
+        let account = Account::default()
+            .with_info(AccountInfo::default().with_code(bytecode.clone()))
+            .with_touched_mark()
+            .with_created_mark();
+        let mut state = State::builder().with_bundle_update().build();
+
+        state.basic(Address::ZERO).unwrap();
+        state.commit(HashMap::from_iter([(Address::ZERO, account)]));
+
+        assert_eq!(state.code_by_hash(code_hash).unwrap(), bytecode);
+    }
+
+    #[test]
     fn block_hash_cache() {
         let mut state = State::builder().build();
         state.block_hash(1u64).unwrap();
