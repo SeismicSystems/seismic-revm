@@ -257,7 +257,7 @@ dependencies = [
 [[package]]
 name = "alloy-primitives"
 version = "1.4.1"
-source = "git+https://github.com/SeismicSystems/seismic-alloy-core.git?rev=994f7b3fbc4582c2e06a00d03c7f3fe476b1b7c7#994f7b3fbc4582c2e06a00d03c7f3fe476b1b7c7"
+source = "git+https://github.com/SeismicSystems/seismic-alloy-core.git?rev=2f58fabc9542a836870f44df315508f30a2c704b#2f58fabc9542a836870f44df315508f30a2c704b"
 dependencies = [
  "alloy-rlp",
  "arbitrary",

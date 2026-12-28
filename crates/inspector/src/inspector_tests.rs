@@ -570,6 +570,72 @@ mod tests {
     }
 
     #[test]
+    fn cancun_selfdestruct_to_self_does_not_reuse_prior_journal_entry() {
+        let code = Bytes::from(vec![opcode::ADDRESS, opcode::SELFDESTRUCT]);
+        let ctx = Context::mainnet()
+            .with_cfg(context::CfgEnv::new_with_spec(
+                primitives::hardfork::SpecId::CANCUN,
+            ))
+            .with_db(BenchmarkDB::new_bytecode(Bytecode::new_legacy(code)));
+        let mut evm = ctx.build_mainnet_with_inspector(TestInspector::new());
+
+        let result = evm
+            .inspect_one_tx(
+                TxEnv::builder()
+                    .caller(BENCH_CALLER)
+                    .kind(TxKind::Call(BENCH_TARGET))
+                    .value(U256::from(459))
+                    .gas_limit(100_000)
+                    .gas_price(0)
+                    .build()
+                    .unwrap(),
+            )
+            .unwrap();
+        assert!(result.is_success());
+
+        assert!(
+            !evm.inspector
+                .get_events()
+                .iter()
+                .any(|event| matches!(event, InspectorEvent::Selfdestruct { .. })),
+            "Cancun selfdestruct-to-self must not reuse the transaction value-transfer journal entry"
+        );
+    }
+
+    #[test]
+    fn failed_inspection_finalizes_the_journal() {
+        use crate::InspectCommitEvm;
+        use handler::ExecuteEvm;
+
+        for commit in [false, true] {
+            let mut db = database::InMemoryDB::default();
+            db.insert_account_info(
+                BENCH_CALLER,
+                AccountInfo {
+                    nonce: 1,
+                    balance: U256::from(1_000_000_000_000_000_000u64),
+                    ..Default::default()
+                },
+            );
+            let ctx = Context::mainnet().with_db(db);
+            let mut evm = ctx.build_mainnet_with_inspector(TestInspector::new());
+            let stale = TxEnv::builder()
+                .caller(BENCH_CALLER)
+                .kind(TxKind::Call(BENCH_TARGET))
+                .gas_limit(100_000)
+                .nonce(0)
+                .build()
+                .unwrap();
+            if commit {
+                assert!(evm.inspect_tx_commit(stale).is_err());
+            } else {
+                assert!(evm.inspect_tx(stale).is_err());
+            }
+            assert!(evm.finalize().is_empty());
+        }
+    }
+
+    #[test]
     fn test_selfdestruct() {
         // SELFDESTRUCT test
         let beneficiary = address!("3000000000000000000000000000000000000000");
