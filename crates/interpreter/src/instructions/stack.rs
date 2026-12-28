@@ -63,6 +63,6 @@ pub fn swap<const N: usize, WIRE: InterpreterTypes, H: ?Sized>(
     //gas!(context.interpreter, gas::VERYLOW);
     assert!(N != 0);
     if !context.interpreter.stack.exchange(0, N) {
-        context.interpreter.halt(InstructionResult::StackOverflow);
+        context.interpreter.halt(InstructionResult::StackUnderflow);
     }
 }
