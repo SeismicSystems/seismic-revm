@@ -16,10 +16,10 @@ fn digest() -> B256 {
 }
 
 fn public_key_and_signature(seed: u8, digest: B256) -> (Vec<u8>, Vec<u8>) {
-    let signing_key = MlDsa65::signing_key_from_seed(&[seed; 32]);
+    let signing_key = MlDsa65::signing_key_from_seed(&[seed; 32]).unwrap();
     (
         MlDsa65::public_key(&signing_key),
-        MlDsa65::sign(&signing_key, digest.as_slice()),
+        MlDsa65::sign(&signing_key, digest.as_slice()).unwrap(),
     )
 }
 
