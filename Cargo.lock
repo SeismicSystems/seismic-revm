@@ -4396,10 +4396,9 @@ dependencies = [
 [[package]]
 name = "seismic-crypto"
 version = "0.1.0"
-source = "git+https://github.com/SeismicSystems/enclave.git?rev=9e5ecd0b0ca9985a8a937e40d4d3ad9f504d2a56#9e5ecd0b0ca9985a8a937e40d4d3ad9f504d2a56"
+source = "git+https://github.com/SeismicSystems/enclave.git?rev=4b7a46d00073383b10851aa7739d79d0cdc85cec#4b7a46d00073383b10851aa7739d79d0cdc85cec"
 dependencies = [
  "aes-gcm",
- "anyhow",
  "aws-lc-rs",
  "aws-lc-sys",
  "hex-literal",
@@ -4408,6 +4407,7 @@ dependencies = [
  "secp256k1 0.30.0",
  "sha2",
  "subtle",
+ "thiserror 2.0.16",
  "zeroize",
 ]
 
