@@ -379,6 +379,14 @@ mod tests {
             "0x6A tx-type precompile must be registered"
         );
 
+        // New PQ algorithms must opt in here. No other precompile may claim these slots.
+        for slot in 0x70..=0x7f {
+            let address = u64_to_address(slot);
+            assert!(!stateful.contains(&address));
+            assert_eq!(stateless_addrs.contains(&address), slot == 0x70);
+        }
+        assert_eq!(ml_dsa_65_verify::ML_DSA_65_VERIFY_ADDRESS, 0x70);
+
         // No stateful precompile shadows a stateless one (guards the 0x65-shadows-ECDH class of bug).
         for addr in stateful.addresses() {
             assert!(
