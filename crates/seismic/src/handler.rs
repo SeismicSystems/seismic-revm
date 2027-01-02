@@ -38,11 +38,10 @@ use revm::{
 };
 use seismic_crypto::pq::{MlDsa65, SignatureScheme};
 
-/// Intrinsic gas for an ML-DSA-65 transaction's public key and signature, which travel outside
-/// calldata: each byte is priced as a non-zero calldata byte.
-///
-/// Derived from the concrete [`MlDsa65`] scheme, not the `TxSignatureScheme` alias, so it keeps
-/// its value if the default transaction signature scheme changes.
+/// Charge for carrying the ML-DSA-65 public key and signature in the transaction
+/// envelope. Nodes relay and store these bytes outside calldata. Price each at
+/// 16 gas once, adding the same amount to both sides of the intrinsic/floor maximum.
+/// Signatures supplied to the 0x6B verifier in calldata pay normal calldata rates.
 pub const ML_DSA_65_SIGNATURE_GAS: u64 =
     (MlDsa65::PUBLIC_KEY_LEN + MlDsa65::SIGNATURE_LEN) as u64 * NON_ZERO_BYTE_DATA_COST_ISTANBUL;
 

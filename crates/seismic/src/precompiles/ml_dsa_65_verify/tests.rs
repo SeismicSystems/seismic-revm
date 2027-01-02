@@ -28,8 +28,8 @@ fn input(public_key: &[u8], signature: &[u8], digest: B256) -> Bytes {
 }
 
 fn verify(input: &Bytes) -> B256 {
-    let output = pq_sig_verify(input, PQ_SIG_VERIFY_GAS).unwrap();
-    assert_eq!(output.gas_used, PQ_SIG_VERIFY_GAS);
+    let output = ml_dsa_65_verify(input, ML_DSA_65_VERIFY_GAS).unwrap();
+    assert_eq!(output.gas_used, ML_DSA_65_VERIFY_GAS);
     B256::from_slice(&output.bytes)
 }
 
@@ -87,12 +87,12 @@ fn test_out_of_gas() {
     let (public_key, signature) = public_key_and_signature(1, digest());
     let input = input(&public_key, &signature, digest());
     assert_eq!(
-        pq_sig_verify(&input, PQ_SIG_VERIFY_GAS - 1).err(),
+        ml_dsa_65_verify(&input, ML_DSA_65_VERIFY_GAS - 1).err(),
         Some(PrecompileError::OutOfGas)
     );
     // Gas is checked before the input is.
     assert_eq!(
-        pq_sig_verify(&Bytes::new(), PQ_SIG_VERIFY_GAS - 1).err(),
+        ml_dsa_65_verify(&Bytes::new(), ML_DSA_65_VERIFY_GAS - 1).err(),
         Some(PrecompileError::OutOfGas)
     );
 }

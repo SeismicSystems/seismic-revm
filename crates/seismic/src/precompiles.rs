@@ -13,7 +13,7 @@
 //! - [`hkdf_derive_sym_key`]: Implements key derivation using the HKDF
 //!   (HMAC-based Key Derivation Function) algorithm to derive AES-compatible
 //!   symmetric keys from raw input bytes.
-//! - [`pq_sig_verify`]: Verifies an ML-DSA-65 (FIPS 204) post-quantum
+//! - [`ml_dsa_65_verify`]: Verifies an ML-DSA-65 (FIPS 204) post-quantum
 //!   signature.
 //! - [`rng`]: Generates cryptographically secure random bytes. The randomness
 //!   is based on a secret Verifiable Random Function (VRF) key and the
@@ -25,7 +25,7 @@
 pub mod aes;
 pub mod ecdh_derive_sym_key;
 pub mod hkdf_derive_sym_key;
-pub mod pq_sig_verify;
+pub mod ml_dsa_65_verify;
 pub mod rng;
 pub mod secp256k1_sign;
 pub mod stateful_precompile;
@@ -103,7 +103,7 @@ pub fn mercury_with_extra<CTX: SeismicContextTr>(
             aes::aes_gcm_enc::AES_GCM_ENC,
             aes::aes_gcm_dec::AES_GCM_DEC,
             secp256k1_sign::SECP256K1_SIGN,
-            pq_sig_verify::PQ_SIG_VERIFY,
+            ml_dsa_65_verify::ML_DSA_65_VERIFY,
         ]);
         Box::new(precompiles)
     });
