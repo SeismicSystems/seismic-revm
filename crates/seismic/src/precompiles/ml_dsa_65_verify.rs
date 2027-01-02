@@ -33,7 +33,7 @@ pub const ML_DSA_65_VERIFY: Precompile = Precompile::new(
     ml_dsa_65_verify,
 );
 
-/// Execution gas per verification, provisional pending benchmarks.
+/// TODO(matthias): Benchmark ML-DSA-65 verification to validate the provisional gas cost per call.
 /// The transaction already pays for bytes sent as calldata. A contract can reuse
 /// the same bytes for multiple calls without sending them over the network again.
 pub const ML_DSA_65_VERIFY_GAS: u64 = 12_000;
