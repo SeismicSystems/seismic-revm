@@ -343,3 +343,33 @@ fn test_check_initial_tx_gas_saturates_without_overflow() {
         })
     );
 }
+
+#[test]
+fn ml_dsa_65_call_charges_for_calldata_and_only_the_outer_signature() {
+    use crate::precompiles::ml_dsa_65_verify::{
+        ML_DSA_65_VERIFY_ADDRESS, ML_DSA_65_VERIFY_INPUT_LEN,
+    };
+    use revm::precompile::u64_to_address;
+
+    // All nonzero so the Prague floor dominates even after the 12,000 gas verification.
+    // The invalid signature still has to travel with the transaction.
+    let data = Bytes::from(vec![0xff; ML_DSA_65_VERIFY_INPUT_LEN]);
+    let floor = 21_000 + 40 * data.len() as u64;
+    for signature_gas in [0, ML_DSA_65_SIGNATURE_GAS] {
+        let mut evm = Context::seismic_with_random_rng_key()
+            .with_db(InMemoryDB::default())
+            .build_seismic_evm();
+        let tx = SeismicTransaction::new(TxEnv {
+            tx_type: TransactionType::Eip1559 as u8,
+            kind: TxKind::Call(u64_to_address(ML_DSA_65_VERIFY_ADDRESS)),
+            data: data.clone(),
+            gas_limit: floor + signature_gas,
+            ..Default::default()
+        })
+        .with_signature_gas(signature_gas);
+        let result = evm.transact_one(tx).unwrap();
+        assert!(result.is_success());
+        assert_eq!(result.output().unwrap().as_ref(), &[0; 32]);
+        assert_eq!(result.gas_used(), floor + signature_gas);
+    }
+}
