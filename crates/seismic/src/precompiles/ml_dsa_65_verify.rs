@@ -1,4 +1,4 @@
-//! ML-DSA-65 (FIPS 204) signature verification at `0x6B`.
+//! ML-DSA-65 (FIPS 204) signature verification at `0x70`.
 //!
 //! The precompile is bound to the concrete [`MlDsa65`] scheme, not to the
 //! `seismic_crypto::pq::TxSignatureScheme` alias: contracts hard-code this address together with
@@ -18,8 +18,9 @@ use seismic_crypto::pq::{MlDsa65, SignatureScheme};
 /* --------------------------------------------------------------------------
 Precompile Wiring
 -------------------------------------------------------------------------- */
-/// Address of the ML-DSA-65 verification precompile.
-pub const ML_DSA_65_VERIFY_ADDRESS: u64 = 107; // Hex address `0x6B`.
+/// First address in the 0x70–0x7F range reserved for PQ signature verifiers.
+/// Give every additional algorithm its own address and input format.
+pub const ML_DSA_65_VERIFY_ADDRESS: u64 = 0x70;
 
 /// Returns the ML-DSA-65 verification precompile with its address.
 pub fn precompiles() -> impl Iterator<Item = Precompile> {
@@ -43,7 +44,7 @@ const DIGEST_LEN: usize = 32;
 pub const ML_DSA_65_VERIFY_INPUT_LEN: usize =
     MlDsa65::PUBLIC_KEY_LEN + MlDsa65::SIGNATURE_LEN + DIGEST_LEN;
 
-// `0x6B` is frozen to ML-DSA-65: a 1952-byte public key, a 3309-byte signature and a 32-byte
+// `0x70` is frozen to ML-DSA-65: a 1952-byte public key, a 3309-byte signature and a 32-byte
 // digest. A different scheme needs a different precompile address, not a change here.
 const _: () = assert!(ML_DSA_65_VERIFY_INPUT_LEN == 1952 + 3309 + 32);
 
