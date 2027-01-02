@@ -13,6 +13,8 @@
 //! - [`hkdf_derive_sym_key`]: Implements key derivation using the HKDF
 //!   (HMAC-based Key Derivation Function) algorithm to derive AES-compatible
 //!   symmetric keys from raw input bytes.
+//! - [`ml_dsa_65_verify`]: Verifies an ML-DSA-65 (FIPS 204) post-quantum
+//!   signature.
 //! - [`rng`]: Generates cryptographically secure random bytes. The randomness
 //!   is based on a secret Verifiable Random Function (VRF) key and the
 //!   block's transcript.
@@ -23,6 +25,7 @@
 pub mod aes;
 pub mod ecdh_derive_sym_key;
 pub mod hkdf_derive_sym_key;
+pub mod ml_dsa_65_verify;
 pub mod rng;
 pub mod secp256k1_sign;
 pub mod stateful_precompile;
@@ -100,6 +103,7 @@ pub fn mercury_with_extra<CTX: SeismicContextTr>(
             aes::aes_gcm_enc::AES_GCM_ENC,
             aes::aes_gcm_dec::AES_GCM_DEC,
             secp256k1_sign::SECP256K1_SIGN,
+            ml_dsa_65_verify::ML_DSA_65_VERIFY,
         ]);
         Box::new(precompiles)
     });
@@ -230,7 +234,7 @@ mod tests {
                 .0
                 .difference(Precompiles::prague())
                 .len(),
-            6
+            7
         )
     }
 
@@ -374,6 +378,14 @@ mod tests {
             stateful.contains(&u64_to_address(TX_CONTEXT_ADDRESS)),
             "0x6A tx-type precompile must be registered"
         );
+
+        // New PQ algorithms must opt in here. No other precompile may claim these slots.
+        for slot in 0x70..=0x7f {
+            let address = u64_to_address(slot);
+            assert!(!stateful.contains(&address));
+            assert_eq!(stateless_addrs.contains(&address), slot == 0x70);
+        }
+        assert_eq!(ml_dsa_65_verify::ML_DSA_65_VERIFY_ADDRESS, 0x70);
 
         // No stateful precompile shadows a stateless one (guards the 0x65-shadows-ECDH class of bug).
         for addr in stateful.addresses() {
